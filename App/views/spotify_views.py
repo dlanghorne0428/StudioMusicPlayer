@@ -10,11 +10,42 @@ import os
 import sys
 import spotipy
 import time
+from spotipy.exceptions import SpotifyException
 from spotipy.oauth2 import SpotifyOAuth
 from decouple import config
 
 import logging
 logger = logging.getLogger("django")
+
+
+def _call_with_rate_limit_retry(func, *args, max_retries=3, max_wait=60, **kwargs):
+    """Call a Spotify API function, retrying on HTTP 429 using Retry-After."""
+    for attempt in range(max_retries + 1):
+        try:
+            return func(*args, **kwargs)
+        except SpotifyException as exc:
+            if exc.http_status != 429 or attempt >= max_retries:
+                raise
+            headers = exc.headers or {}
+            retry_after_raw = headers.get("Retry-After") or headers.get("retry-after")
+            try:
+                wait_seconds = max(1.0, float(retry_after_raw))
+            except (TypeError, ValueError):
+                wait_seconds = float(2 ** (attempt + 1))
+            if wait_seconds > max_wait:
+                logger.warning(
+                    "Spotify rate limit requested waiting %ss (> %ss cap); aborting retries",
+                    wait_seconds,
+                    max_wait,
+                )
+                raise
+            logger.warning(
+                "Spotify rate limit hit (429); retrying in %ss (attempt %s/%s)",
+                wait_seconds,
+                attempt + 1,
+                max_retries,
+            )
+            time.sleep(wait_seconds)
 
 
 # this is a pointer to the module object instance itself.
@@ -50,11 +81,15 @@ class Spotify_Api():
         if spotify_track_id is None:
             return -1
         else:
-            features = self.spotify.audio_features(spotify_track_id)
+            features = _call_with_rate_limit_retry(
+                self.spotify.audio_features, spotify_track_id
+            )
+            if not features or not features[0]:
+                return -1
             return round(features[0]['tempo'])
             
             
-    def track_info_subset (self, spotify_track, album_name=None, cover_art=None):
+    def track_info_subset (self, spotify_track, album_name=None, cover_art=None, include_bpm=True):
         '''This function saves the information about a Spotify track needed by our app'''    
         new_track = dict()
         if spotify_track['id'] is None:
@@ -82,7 +117,10 @@ class Spotify_Api():
             new_track['album_name'] = album_name
             new_track['cover_art'] = cover_art
             
-        new_track['tempo'] = self.track_bpm(spotify_track['id'])
+        if include_bpm:
+            new_track['tempo'] = self.track_bpm(spotify_track['id'])
+        else:
+            new_track['tempo'] = -1
         
         #if spotify_track['id'] is None:
         #    new_track['tempo'] = -1
@@ -98,16 +136,16 @@ class Spotify_Api():
         
         return new_track
     
-    def track_list_info(self, tracks, verbose=True): 
+    def track_list_info(self, tracks, verbose=True, include_bpm=True): 
         '''This method processes a list of spotify tracks and returns the required information 
            for each track. It also returns the offset, last, and total index fields, which
            can be used to get another page of tracks.'''
         track_list = list()
         for track in tracks['items']:
             if 'track' in track:
-                track_list.append(self.track_info_subset(track['track']))
+                track_list.append(self.track_info_subset(track['track'], include_bpm=include_bpm))
             else:
-                track_list.append(self.track_info_subset(track))
+                track_list.append(self.track_info_subset(track, include_bpm=include_bpm))
                 
             if verbose:
                 logger.info("Track ID: " + track_list[-1]['id'] + " Name: " + track_list[-1]['name'])
@@ -326,7 +364,7 @@ class Spotify_Api():
         track = self.spotify.track(track_id)
         return self.track_info_subset(track)
     
-    def search(self, search_term, content_type, offset=0, limit=16, verbose=True):
+    def search(self, search_term, content_type, offset=0, limit=16, verbose=True, include_bpm=True):
         '''This method searches spotify for items matching the given search term.
            The content_type can be 'album', 'artist', 'playlist', or 'track'.
            The offset parameter can be used to get additional pages of matching items.'''
@@ -335,7 +373,14 @@ class Spotify_Api():
         else:
             logger.debug ("Searching Spotify " + str(content_type) + " for " + search_term)   
             
-        results = self.spotify.search(q=search_term, limit=limit, offset=offset, type=content_type, market='US')
+        results = _call_with_rate_limit_retry(
+            self.spotify.search,
+            q=search_term,
+            limit=limit,
+            offset=offset,
+            type=content_type,
+            market='US',
+        )
         logger.debug("spotify search returned")
         
         if content_type == 'artist':
@@ -348,7 +393,7 @@ class Spotify_Api():
             return self.info_for_playlists(results['playlists']) 
 
         if content_type == 'track':
-            return self.track_list_info(results['tracks'], verbose) 
+            return self.track_list_info(results['tracks'], verbose, include_bpm=include_bpm) 
         
         return None
 ###########################################
@@ -1119,8 +1164,6 @@ def spotify_find_song_bpms(request, song_id=None, bpm_value=None):
     
 def spotify_match_local_tracks(request):
     from App.views.song_crud import authorized
-    
-    # TODO: deal with rate limit errors
         
     # must be an administrator or teacher 
     if not authorized(request.user):
@@ -1135,32 +1178,45 @@ def spotify_match_local_tracks(request):
     songs = Song.objects.filter(spotify_track_id__isnull=True).exclude(title='{Placeholder}')
     for s in songs:
         search_term = s.title + " artist:" + s.artist
-        results = this.spotify_api.search(search_term, 'track', limit=1, verbose=False)
-        if results['total'] > 0:
-            matching_track = results['track_list'][0]
-            already_in_spotify_db = Song.objects.filter(spotify_track_id=matching_track['id'])
-            if len(already_in_spotify_db) > 0:
-                print('ALREADY IN SPOTIFY LIST: ' + s.title + ' (' + s.artist + ')' )
-                time.sleep(3)
+        try:
+            results = this.spotify_api.search(
+                search_term, 'track', limit=1, verbose=False, include_bpm=False
+            )
+            if results['total'] > 0:
+                matching_track = results['track_list'][0]
+                already_in_spotify_db = Song.objects.filter(spotify_track_id=matching_track['id'])
+                if len(already_in_spotify_db) > 0:
+                    print('ALREADY IN SPOTIFY LIST: ' + s.title + ' (' + s.artist + ')' )
+                    time.sleep(3)
+                else:
+                    bpm = this.spotify_api.track_bpm(matching_track['id'])
+                    # add track        
+                    new_song = Song()
+                
+                    # save the metadata
+                    new_song.spotify_track_id = matching_track['id']
+                    new_song.image_link = matching_track['cover_art']
+                    new_song.title = matching_track['name']
+                    new_song.artist = matching_track['artist_name']
+                    new_song.bpm = bpm
+                    
+                    # copy the dance type from the local song
+                    new_song.dance_type = s.dance_type
+                    
+                    new_song.save()    
+                    time.sleep(1)
+                    print('Added ' + new_song.title + ' (' + new_song.artist + ') ' + new_song.dance_type + ': ' + matching_track['id'])
             else:
-                # add track        
-                new_song = Song()
-            
-                # save the metadata
-                new_song.spotify_track_id = matching_track['id']
-                new_song.image_link = matching_track['cover_art']
-                new_song.title = matching_track['name']
-                new_song.artist = matching_track['artist_name']
-                new_song.bpm = matching_track['tempo']
-                
-                # copy the dance type from the local song
-                new_song.dance_type = s.dance_type
-                
-                new_song.save()    
-                time.sleep(1)
-                print('Added ' + new_song.title + ' (' + new_song.artist + ') ' + new_song.dance_type + ': ' + matching_track['id'])
-        else:
-            print('NO MATCH: ' + s.title + ' (' + s.artist + '):')
-            time.sleep(3)
+                print('NO MATCH: ' + s.title + ' (' + s.artist + '):')
+                time.sleep(3)
+        except SpotifyException as exc:
+            if exc.http_status == 429:
+                logger.warning(
+                    "Stopping Spotify local track matching due to rate limit while processing %s (%s)",
+                    s.title,
+                    s.artist,
+                )
+                break
+            raise
 
     return redirect("App:show_songs")  
