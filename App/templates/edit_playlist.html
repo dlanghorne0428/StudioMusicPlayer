@@ -67,7 +67,7 @@
         <th class="text-center" style=>Title</th>
         <th class="text-center" style=>Artist</th>
         <th class="text-center" style="width:160px">Dance</th>
-        {% if playlist.category != 'Norm' %}
+        {% if playlist.category == 'Party' or playlist.category == 'Show' %}
           <th class="text-center" style="width:130px">Play<br>Full Song?</th>
         {% endif %}
         <th class="d-xl-table-cell d-sm-none text-center" style="width:260px">Action</th>
@@ -97,7 +97,7 @@
           <td class="bg-info text-center">{{s.song.dance_type}} : {{s.song.alt_dance_type}}</td>
         {% endif %}
         
-        {% if playlist.category != 'Norm' %}
+        {% if playlist.category == 'Party' or playlist.category == 'Show' %}
         <!-- display Yes if song is featured, No if not -->
           <td class="text-center">  
             {% if s.feature %}
