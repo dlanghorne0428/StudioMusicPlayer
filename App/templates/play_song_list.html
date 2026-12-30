@@ -276,12 +276,14 @@
     var limit; 
     
     {% if playlist_info.category == 'Norm' %} 
-      document.getElementById("the_body").style.backgroundColor = "maroon";
-      document.getElementById("sticky-credits").style.backgroundColor = "maroon";
+      document.getElementById("the_body").style.backgroundColor = "navy";
+      document.getElementById("sticky-credits").style.backgroundColor = "navy";
     {% elif playlist_info.category == "Show" %}
       document.getElementById("the_body").style.backgroundColor = "DarkSlateGrey";
       document.getElementById("sticky-credits").style.backgroundColor = "DarkSlateGrey";
-    {% endif %}
+    {% elif playlist_info.category == "Recital" %}
+      document.getElementById("the_body").style.backgroundColor = "maroon";
+      document.getElementById("sticky-credits").style.backgroundColor = "maroon";    {% endif %}
     
     Amplitude.init({
       "bindings": {
@@ -400,7 +402,7 @@
             if (played > fading_limit) {
             
               if ( is_feature ) {
-                {% if playlist_info.category == 'Show' %}
+                {% if playlist_info.category == 'Show' or playlist_info.category == 'Recital' %}
                   skipToSong(index + 1);
                 {% else %}
                     if (index + 1 < {{ playlist_indices|length }}) {
@@ -426,7 +428,7 @@
                   //console.log("setting volume to", new_volume);
                   volume_control.value = new_volume; 
   
-                  {% if playlist_info.category == 'Show' %}
+                  {% if playlist_info.category == 'Show' or playlist_info.category == 'Recital'%}
                     /* playlist not auto-continue, so pause after fading complete */
                     Amplitude.pause();
                     skipToSong(index + 1);
@@ -505,7 +507,7 @@
         }
       },
       
-      {% if playlist_info.category == 'Show' %}
+      {% if playlist_info.category == 'Show' or playlist_info.category == 'Recital'%}
         "continue_next": false,
       {% else %}
       /* once entire song played and playlist set to play next song automatically */

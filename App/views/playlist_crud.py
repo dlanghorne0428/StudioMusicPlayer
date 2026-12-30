@@ -84,6 +84,11 @@ def create_playlist(request, random=None):
                 new_playlist.max_song_duration = None
                 form.save()
             
+            # clear song duration for Normal or Recital playlists
+            if new_playlist.category == "Norm" or new_playlist.category == "Recital":
+                new_playlist.max_song_duration = None
+                form.save()                
+                
             if random:
                 # redirect to populate with random songs
                 return redirect('App:build_random_playlist', new_playlist.id)
@@ -699,11 +704,11 @@ def edit_playlist(request, playlist_id, start_index = 0):
                         'error': my_error, 
                     })
                 
-            elif playlist.category == 'Norm':
+            elif playlist.category == 'Norm' or playlist.category == 'Recital':
                 my_error = "Correcting " + playlist.get_category_display() + " playlists to not have a song time limit"
                 logger.warning(my_error)                
                 playlist.max_song_duration = None
-                form.save()                
+                form.save()
                            
             # redirect to this same view 
             return redirect('App:edit_playlist', playlist_id)
