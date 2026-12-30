@@ -139,7 +139,7 @@ class PlaylistInfoForm(ModelForm):
         required = False)
     
     category = forms.ChoiceField(
-        label = "Cotegory",
+        label = "Category",
         choices = CATEGORY_CHOICES,
         required = True)   
     
@@ -179,7 +179,12 @@ class PlaylistInfoForm(ModelForm):
                 ),
                 # next row has three columns: description field in the right column is 2 rows tall
                 Row(
-                    Column('category', css_class="col-2"),
+                    Column(
+                        Div('category', 
+                           data_bs_toggle="tooltip", 
+                           data_bs_placement="bottom",
+                           title="Normal:\tPlay whole song,\tPlay next.\nParty:\tSong time limit,\tPlay next.\nRecital:\tPlay whole song,\tPause.\nShowcase: Song time limit,\tPause."),
+                        css_class="col-2"),
                     Column('max_song_duration', css_class="col-2"),
                     Column('description',css_class='text-start col-8 lh-sm'),
                 ),
