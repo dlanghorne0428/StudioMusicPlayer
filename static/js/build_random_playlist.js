@@ -11,10 +11,8 @@ const count_div = document.getElementById("enter-songs-per-dance-style");
 // get a list of all input elements in that part of the form
 const count_inputs = count_div.getElementsByTagName("input");
 
-// add event listener for clicks on any of the song count input elements
-for(var i = 0; i < count_inputs.length; i++) {
-    count_inputs[i].addEventListener('click', myTotalFunction);
-};
+// check the values again whenever one of them or the total is changed
+document.getElementById("id-random-playlist-Form").addEventListener('input', myTotalFunction);
 
 
 

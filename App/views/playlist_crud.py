@@ -6,6 +6,7 @@ import os
 import json
 import math
 from base64 import b64encode
+from collections import Counter
 import random
 from datetime import time
 
@@ -166,14 +167,17 @@ def create_playlist_from_json(request, json_filename="../../../Desktop/spring_sh
         return render(request, "create_playlist_from_json.html", {'page_title': page_title, 'form': form})
     
 
+def get_candidate_songs(streaming):
+    '''return either the streaming songs or the local songs that can be picked for a random playlist.'''
+    # placeholder songs are not allowed
+    return Song.objects.filter(spotify_track_id__isnull=not streaming).exclude(title__startswith="{Place")
+
+
 def pick_random_song(playlist, dance_type=None, index=None):
     '''pick a random song of this dance type and add it to the playlist.'''
     
     # first find either the streaming songs or local songs iin the database 
-    if playlist.streaming:
-        candidate_songs = Song.objects.exclude(spotify_track_id__isnull=True)
-    else:
-        candidate_songs = Song.objects.filter(spotify_track_id__isnull=True)  
+    candidate_songs = get_candidate_songs(playlist.streaming)
     
     # filter by dance type if necessary    
     if dance_type is not None:
@@ -183,9 +187,6 @@ def pick_random_song(playlist, dance_type=None, index=None):
     available_songs = list()
      
     for s in candidate_songs:
-        # don't allow placeholder songs
-        if s.title.startswith("{Place"):
-            continue
         # prevent songs from taking two spots in the same playlist
         if s.playlist_set.filter(id=playlist.id).count() == 0:
             available_songs.append(s)
@@ -239,9 +240,12 @@ def build_random_playlist(request, playlist_id):
         preferences['playlist_length'] = DEFAULT_PLAYLIST_LENGTH
         del preferences['percentages']
     
+    # the form does not allow more songs than there are in the database
+    songs_available = Counter(get_candidate_songs(playlist.streaming).values_list('dance_type', flat=True))
+    
     if request.method == "GET":
         # build and render the random playlist form
-        form = RandomPlaylistForm(prefs=preferences)
+        form = RandomPlaylistForm(prefs=preferences, songs_available=songs_available)
         return render(request, 'build_random_playlist.html', {
             'form': form, 
             'playlist': playlist,
@@ -260,12 +264,13 @@ def build_random_playlist(request, playlist_id):
                 return redirect('App:edit_playlist', playlist.id) 
         
         # obtain data from form and make sure it is valid.
-        form = RandomPlaylistForm(request.POST,prefs=preferences)
+        form = RandomPlaylistForm(request.POST, prefs=preferences, songs_available=songs_available)
         if form.is_valid():
             form_data = form.cleaned_data
         else:
-            # TODO: handle this error 
-            print('invalid');
+            logger.warning("Random playlist form returned invalid data")
+            # show the form again, including the errors
+            return render(request, 'build_random_playlist.html', {'form': form, 'playlist': playlist, 'user': user})
         
         # if playlist is not empty, clear existing songs before re-generating
         if playlist.songs.all().count() > 0:
@@ -307,7 +312,7 @@ def build_random_playlist(request, playlist_id):
         last_song_style = None
         
         # loop until the correct number of songs have been picked
-        for index in range(playlist_length):
+        for index in range(min(playlist_length, sum(songs_remaining.values()))):
             
             # population is the list of dance styles, which are the keys of this songs_remaining dictionary 
             population = list(songs_remaining)
@@ -340,10 +345,13 @@ def build_random_playlist(request, playlist_id):
                 
             # save the dance style selected and pick a random song of that style
             dance_style = random_choice[0]
-            pick_random_song(playlist, dance_style)
+            if not pick_random_song(playlist, dance_style):
+                # there are no more songs of that style, pick one of the remaining songs instead
+                dance_style = random.choices(population, songs_remaining.values())[0]
+                pick_random_song(playlist, dance_style)
             
             # decrement the number of remaining songs for that style and remember which style was chosen for next iteration
-            songs_remaining[dance_style] -= 1
+            songs_remaining[dance_style] = max(0, songs_remaining[dance_style] - 1)
             last_song_style = dance_style
         
         # redirect to show the playlist      

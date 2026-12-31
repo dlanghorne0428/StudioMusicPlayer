@@ -225,6 +225,8 @@ class RandomPlaylistForm(Form):
     def __init__(self, *args, **kwargs):
         # get the preferences in this dictionary argument
         self.prefs = kwargs.pop('prefs')
+        # number of songs in the database for each dance type, the user cannot ask for more (optional)
+        songs_available = kwargs.pop('songs_available', None)
         super(RandomPlaylistForm, self).__init__(*args, **kwargs)
         
         self.fields['number_of_songs'] = forms.IntegerField(
@@ -257,20 +259,24 @@ class RandomPlaylistForm(Form):
             if dance_type_tuple[0] not in ("Show", "NoAlt"):
                 # constuct field name based on dance type abbreviation (e.g. 'Cha')
                 field_name = '%s_songs' % (dance_type_tuple[0], )
+                max_songs = 100 if songs_available is None else min(100, songs_available.get(dance_type_tuple[0], 0))
                 
                 self.fields[field_name] = forms.IntegerField(
                     # field label is the readable name for this dance type
                     label = dance_type_tuple[1],
                     min_value = 0,
-                    max_value = 100, 
-                    initial = self.prefs['counts'][dance_type_tuple[0]],
-                    # right-justify the text in these input boxes
-                    widget = NumberInput(attrs={'class': 'text-end'}),
+                    max_value = max_songs,
+                    initial = min(self.prefs['counts'][dance_type_tuple[0]], max_songs),
+                    # right-justify the text in these input boxes and show the limit as a tooltip
+                    widget = NumberInput(attrs={'class': 'text-end', 'title': 'Maximum: %d' % (max_songs, )}),
                     required = True)  
             
                 # build a list of field names for use in column layout
                 field_names.append(field_name)
         
+        # the values must add up to the total, so lower the total as well if there are not enough songs
+        total = self.fields['number_of_songs']
+        total.initial = min(total.initial, sum(self.fields[name].initial for name in field_names))
     
         # see django-crispy-forms example
         self.helper = FormHelper()
@@ -365,7 +371,8 @@ class RandomPlaylistForm(Form):
             # submit and cancel buttons
             FormActions(
                 Submit('continue', 'Continue'),
-                Submit('cancel', 'Cancel'),
+                # cancel must work even if the browser finds invalid values
+                Submit('cancel', 'Cancel', formnovalidate=True),
                 # provide a small margin in the y-direction, top and bottom
                 css_class="mt-2"
             )
